@@ -1,8 +1,8 @@
 {
   "newFeatures": [
     {
-      "title": "Spyhop in the Orca sidebar",
-      "detail": "Install the Spyhop plugin for Orca to see the same board in Orca's right sidebar: whose turn it is, steps, TODO and the last reply. Run: orca plugin install leeleelee3264/spyhop-orca"
+      "title": "Find a session",
+      "detail": "Ask the search box at the top of the board which session handles something, for example the onboarding bot. The summarizer picks up to three sessions; click one to jump to it. Press / to start typing. If the summarizer is unavailable, sessions are matched by words."
     }
   ],
   "fixes": []
