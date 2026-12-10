@@ -3023,6 +3023,19 @@ def serve():
 
     def _move(self):
         import shlex
+        send = self.send
+
+        def refuse(code, body=b'', *rest):  # 옮기지 않은 이유도 로그에 남긴다 (예전엔 성공만 남아 왜 안 움직이는지 알 수 없었다)
+            if code >= 400:
+                sys.stderr.write('move refused (%d): %s\n' % (code, body.decode('utf-8', 'replace')))
+            return send(code, body, *rest)
+        self.send = refuse
+        try:
+            return _move_body(self, shlex)
+        finally:
+            self.send = send
+
+    def _move_body(self, shlex):
         try:
             req = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
         except ValueError:
@@ -3056,11 +3069,10 @@ def serve():
         if not sid:
             return self.send(409, 'Transcript not found, cannot resume'.encode())
         is_codex = is_codex_log(log)
-        if not is_codex:  # 같은 이름의 클로드 세션이 둘 이상 떠 있으면 어느 창이 어느 세션인지 확실하지 않다 → 옮기지 않는다
-            names = [n for n in ai_title(log) if n]
-            twins = [f for f in live_claude_sessions() if f != log and any(n in ai_title(f) for n in names)]
-            if twins:
-                return self.send(409, 'Another open session has the same name. Rename one with /rename, then move it.'.encode())
+        if not is_codex:  # 창과 세션은 제목이 아니라 프로그램으로 확인한다: 이 대화를 돌리는 claude 가 바로 이 창(ORCA_PANE_KEY)에 있어야 옮긴다
+            owner = [a for a in agent_procs().values() if a.get('kind') == 'claude' and a.get('log') == log]
+            if owner and info.get('pane') and not any(a.get('orca_pane_key') == info['pane'] for a in owner):
+                return self.send(409, 'This card is not linked to its pane yet. Try again in a few seconds.'.encode())
         # 세션이 실제로 일하는 폴더 (이미 한 번 다른 폴더 칸으로 옮겼으면 창이 속한 폴더와 다르다)
         home = session_cwd(log) or info['cwd'] or os.path.expanduser('~')
         resume = '%s %s' % ('codex resume' if is_codex else 'claude --resume', sid.group(1))
