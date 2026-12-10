@@ -1,9 +1,9 @@
 {
-  "newFeatures": [
+  "newFeatures": [],
+  "fixes": [
     {
-      "title": "Find a session",
-      "detail": "Ask the search box at the top of the board which session handles something, for example the onboarding bot. The summarizer picks up to three sessions; click one to jump to it. Press / to start typing. If the summarizer is unavailable, sessions are matched by words."
+      "title": "Moving a session no longer fails over a shared name",
+      "detail": "Sessions with the same name as another open session can now move between Orca workspaces. Spyhop checks which pane runs the session instead of comparing names, so /rename is no longer needed."
     }
-  ],
-  "fixes": []
+  ]
 }
