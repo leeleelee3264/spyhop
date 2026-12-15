@@ -324,7 +324,7 @@ def agent_kind(t):
     if title.endswith(' - GitHub Copilot'):
         return 'copilot'
     kind = (t.get('agent') or {}).get('agentType')
-    if kind in ('claude', 'codex', 'omp', 'copilot', 'gemini'):
+    if kind in ('claude', 'codex', 'omp', 'copilot', 'gemini', 'antigravity'):
         return kind
     head = title[:1]
     if head in CLAUDE_MARKS:  # 클로드 코드만 쓰는 기호(✳ 쉬는 중, ✶✻ 등 일하는 중)
@@ -484,22 +484,22 @@ def transcript(path, start=0):
     """대화 기록을 U:/A: 줄로. start 를 주면 그 바이트 위치 뒤에 새로 쌓인 부분만 읽는다.
     start 는 늘 줄의 시작이다(line_end 로 저장). 끝이 안 난 마지막 줄은 다음 번에 읽는다."""
     msgs = []
-    gemini = bool(gemini_header(path))
+    turn = antigravity_turn if is_antigravity_log(path) else gemini_turn if gemini_header(path) else None
     with open(path, 'rb') as fh:
         fh.seek(start)
         # 한 줄씩 읽는다. 통째로 읽으면 큰 기록(수십 MB)에서 순간 수백 MB 를 잡고, 그 메모리가 프로세스에 그대로 남는다
         for raw in fh:
             if not raw.endswith(b'\n'):
                 break  # 끝이 안 난 마지막 줄은 다음 번에 읽는다
-            if not gemini and b'"user"' not in raw and b'"assistant"' not in raw and b'"message"' not in raw \
+            if not turn and b'"user"' not in raw and b'"assistant"' not in raw and b'"message"' not in raw \
                     and not raw.startswith((b'{"type":"user.message"', b'{"type":"assistant.message"')):
                 continue  # 도구 결과·메타 줄은 풀어 보지 않는다
             try:
                 d = json.loads(raw)
             except ValueError:
                 continue
-            if gemini:
-                role, text = gemini_turn(d)
+            if turn:
+                role, text = turn(d)
             elif d.get('type') in ('user', 'assistant') and not d.get('isMeta'):       # Claude
                 role, text = d['type'], text_of(d.get('message', {}).get('content'))
             elif d.get('type') == 'response_item' and d.get('payload', {}).get('type') == 'message':  # Codex
@@ -833,8 +833,10 @@ def _agent_rows():
 
 
 def proc_kind(comm):
-    """실행 파일 경로 → 'claude' / 'codex' / 'copilot' / None. 클로드 설치판은 실행 파일 이름이 버전 번호일 수 있다 (…/claude/versions/2.1.296)"""
+    """실행 파일 이름으로 종류를 가른다. Claude 설치판은 파일 이름이 버전 번호일 수 있다."""
     base = os.path.basename(comm)
+    if base == 'agy':
+        return 'antigravity'
     if base in ('claude', 'codex', 'copilot'):
         return base
     if re.search(r'/claude/versions/\d[\w.-]*$', comm):
@@ -858,15 +860,14 @@ def copilot_session(pid, start):
     return hits[0] if len(hits) == 1 else None
 
 
-def copilot_link(d):
-    """Copilot 기록은 세션마다 이름이 events.jsonl 로 같다. 보드는 파일 이름으로 세션을 가리므로 <세션id>.jsonl 링크를 만들어 쓴다."""
-    real = os.path.join(d, 'events.jsonl')
-    link = os.path.join(COPILOT_LINKS, os.path.basename(d) + '.jsonl')
+def session_log_link(real, folder, sid):
+    """이름이 같은 대화 파일은 세션 ID로 링크해 보드의 캐시와 TODO 키를 분리한다."""
+    link = os.path.join(folder, sid + '.jsonl')
     if os.path.realpath(link) != os.path.realpath(real):
-        os.makedirs(COPILOT_LINKS, exist_ok=True)
+        os.makedirs(folder, exist_ok=True)
         try:
-            os.remove(link)
-        except OSError:
+            os.unlink(link)
+        except FileNotFoundError:
             pass
         os.symlink(real, link)
     return link
@@ -958,6 +959,80 @@ def install_omp_extension(agent_dir=None):
 
 GEMINI_STATE_DIR = os.path.expanduser('~/.spyhop/gemini')
 SESSION_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+ANTIGRAVITY_LINKS = os.path.expanduser('~/.spyhop/antigravity')
+ANTIGRAVITY_BRAIN = re.compile(r'/antigravity-cli/brain/(' + SESSION_UUID.pattern + r')$')
+
+
+def is_antigravity_log(path):
+    return bool(path) and os.path.dirname(path) == ANTIGRAVITY_LINKS
+
+
+def antigravity_turn(d):
+    if not isinstance(d, dict):
+        return None, ''
+    kind = d.get('type')
+    role = 'user' if kind == 'USER_INPUT' else 'assistant' if kind == 'PLANNER_RESPONSE' else None
+    content = d.get('content')
+    return role, content if role and isinstance(content, str) else ''
+
+
+@per_file
+def antigravity_tail(path):
+    """마지막 요청·답과 상태를 같이 읽는다. 도구 호출을 끝낸 것과 대화를 끝낸 것은 다르다."""
+    ask = reply = model = ''
+    last_ai = last_user = None
+    busy = False
+    try:
+        with open(path, 'rb') as f:
+            f.seek(max(0, f.seek(0, 2) - 400000))
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                role, text = antigravity_turn(d)
+                state = d.get('status')
+                if role == 'assistant' and isinstance(d.get('model'), str):
+                    model = d['model']
+                text = text.strip()
+                if text and not text.startswith('<'):
+                    at = d.get('created_at')
+                    ts = (iso_ts(at) or None) if isinstance(at, str) else None
+                    if role == 'user':
+                        ask, last_user = text, ts
+                    elif role == 'assistant':
+                        reply, last_ai = text, ts
+                if state in ('CANCELED', 'ERROR'):
+                    busy = False
+                elif role == 'user' or state == 'RUNNING':
+                    busy = True
+                elif role == 'assistant':
+                    busy = bool(d.get('tool_calls')) or not (state == 'DONE' and text)
+    except OSError:
+        pass
+    return ask, reply, model, last_ai, last_user, busy
+
+
+def bind_antigravity(agents, held):
+    """실행 중인 agy가 열어 둔 대화 폴더만 연결한다. 후보가 여럿이면 최근 파일로 추측하지 않는다."""
+    claimed = set()
+    for a in agents:
+        paths = {p for p in held.get(a['pid'], ()) if ANTIGRAVITY_BRAIN.search(p)}
+        if len(paths) != 1:
+            continue
+        brain = paths.pop()
+        sid = os.path.basename(brain)
+        real = os.path.join(brain, '.system_generated', 'logs', 'transcript.jsonl')
+        if sid in claimed or not os.path.isfile(real):
+            continue
+        try:
+            log = session_log_link(real, ANTIGRAVITY_LINKS, sid)
+        except OSError:
+            continue
+        a.update(log=log, how='antigravity:open-conversation', busy=antigravity_tail(log)[-1])
+        claimed.add(sid)
 
 
 def registered_sessions(directory):
@@ -1055,25 +1130,30 @@ def agent_procs():
         return _PROC_CACHE['data']
     rows = _agent_rows()
     parent = {r[0]: r[1] for r in rows}
+    omp, gemini = omp_sessions(), registered_sessions(GEMINI_STATE_DIR)
+    wrappers = {pid for pid, _, _, start, comm in rows
+                if os.path.basename(comm) == 'omp' or (pid in omp and abs(omp[pid]['start'] - start) < 5)}
     me = os.getpid()
 
-    def mine(pid):  # 이 보드가 띄운 요약용 프로그램(claude -p, codex exec)은 세션이 아니다
+    def under(pid, excluded):
         seen = 0
         while pid and pid != 1 and seen < 40:
-            if pid == me:
+            if pid in excluded:
                 return True
             pid, seen = parent.get(pid, 0), seen + 1
         return False
     agents, daemons = {}, []
-    omp, gemini = omp_sessions(), registered_sessions(GEMINI_STATE_DIR)
+    board = {me}
     for pid, ppid, tty, start, comm in rows:
         base = proc_kind(comm)
         if pid in omp and abs(omp[pid]['start'] - start) < 5:
             base = 'omp'
         elif pid in gemini and abs(gemini[pid]['start'] - start) < 5:
             base = 'gemini'
-        if not base or mine(pid):
+        if not base or under(pid, board):
             continue
+        if base == 'antigravity' and (tty == '??' or under(ppid, wrappers)):
+            continue  # OMP가 모델 호출용으로 띄운 agy는 별도 세션이 아니다.
         agents[pid] = {'pid': pid, 'kind': base, 'tty': tty, 'start': start}
         if base == 'omp':
             d = omp[pid]
@@ -1166,14 +1246,20 @@ def agent_procs():
             continue
         d = copilot_session(a['pid'], a['start'])
         if d and os.path.exists(os.path.join(d, 'events.jsonl')):
-            log = copilot_link(d)
+            log = session_log_link(os.path.join(d, 'events.jsonl'), COPILOT_LINKS, os.path.basename(d))
             a.update(log=log, how='copilot:process', busy=copilot_busy(log), name=copilot_name(log))
         else:
             a['why'] = 'copilot:no-session-lock'
     # Codex: 열어 둔 기록 파일(프로그램 자신 또는 Codex 서버)이 후보다
     codex = [a for a in agents.values() if a['kind'] == 'codex']
+    antigravity = [a for a in agents.values() if a['kind'] == 'antigravity']
+    held = _by_pid(_lsof([a['pid'] for a in codex + antigravity] + (daemons if codex else []), [])) if codex or antigravity else {}
+    if antigravity:
+        bind_antigravity(antigravity, held)
+        for a in antigravity:
+            if not a.get('log'):
+                del agents[a['pid']]
     if codex:
-        held = _by_pid(_lsof([a['pid'] for a in codex] + daemons, []))
         own = {}
         loaded = set()
         for pid, paths in held.items():
@@ -1245,7 +1331,7 @@ def outside_terms():
             last = a['start'] * 1000
         t = {'handle': 'proc_%d' % a['pid'], 'title': a.get('name') or '', 'tabId': 'proc', 'leafId': str(a['pid']), 'worktreeId': wid,
              'worktreePath': cwd, 'ptyId': '', 'lastOutputAt': last, '_proc': a, '_ext': label}
-        if a['kind'] in ('claude', 'copilot', 'gemini') and 'busy' in a:
+        if a['kind'] in ('claude', 'copilot', 'gemini', 'antigravity') and 'busy' in a:
             t['agent'] = {'state': 'working' if a['busy'] else 'done'}
         out.append(t)
     return out, wts
@@ -1358,6 +1444,8 @@ def _session_title(a):
         return copilot_name(log)
     if a.get('kind') == 'gemini':
         return 'Gemini CLI'
+    if a.get('kind') == 'antigravity':
+        return 'Antigravity'
     custom, auto = ai_title(log)
     return custom or auto or ''
 
@@ -1553,8 +1641,9 @@ def match_sessions(terms, worktrees):
             if kind == 'copilot':  # Copilot 은 실행 중인 프로그램으로만 찾는다 (제목으로 기록을 맞추지 않는다)
                 why(t, 'process-unresolved', kind='copilot', reason='no Copilot session lock for this pane yet')
                 continue
-            if kind == 'gemini':
-                why(t, 'process-unresolved', kind=kind, reason='no Gemini transcript from the status extension yet')
+            if kind in ('gemini', 'antigravity'):
+                reason = 'no Gemini transcript from the status extension yet' if kind == 'gemini' else 'no open Antigravity transcript yet'
+                why(t, 'process-unresolved', kind=kind, reason=reason)
                 continue
             if t.get('_pkind') == 'codex':  # 프로그램이 Codex 면 클로드 쪽 짝 맞추기는 하지 않는다
                 rest.append(t)
@@ -1692,6 +1781,8 @@ def model_of(path):
     """대화 기록 끝부분에서 마지막으로 쓴 모델을 읽어 사람이 읽는 이름으로 바꾼다."""
     if not path:
         return ''
+    if is_antigravity_log(path):
+        return antigravity_tail(path)[2]
     try:
         with open(path, 'rb') as f:
             f.seek(max(0, os.path.getsize(path) - 400000))
@@ -1904,7 +1995,7 @@ def status_of(t):
     if agent.get('state'):
         state = 'busy' if agent['state'] == 'working' else 'idle'
     proc = t.get('_proc') or {}
-    if proc.get('kind') in ('claude', 'omp', 'copilot', 'gemini') and 'busy' in proc:
+    if proc.get('kind') in ('claude', 'omp', 'copilot', 'gemini', 'antigravity') and 'busy' in proc:
         # 클로드가 직접 적는 상태(~/.claude/sessions/<pid>.json)를 가장 믿는다. 오르카 쪽 표시는 끝난 뒤에도 working 으로 남을 때가 있다
         state = 'busy' if proc['busy'] else 'idle'
     if state == 'unknown' and is_codex_log(t.get('log')):
@@ -1920,6 +2011,8 @@ TURN_CACHE = {}
 @per_file
 def last_turn(path):
     """대화 기록의 마지막 사용자 요청과 마지막 AI 답 (상세 창 원문 칸용)."""
+    if is_antigravity_log(path):
+        return antigravity_tail(path)[:2]
     ask = reply = ''
     gemini = bool(gemini_header(path))
     with open(path, 'rb') as fh:
@@ -1957,6 +2050,8 @@ def turn_times(path):
     """대화 기록에서 마지막 AI 답 시각과 마지막 사용자 요청 시각(초)을 읽는다. 기록 크기가 같으면 다시 안 읽는다."""
     if not path:
         return None, None
+    if is_antigravity_log(path):
+        return antigravity_tail(path)[3:5]
     try:
         size = os.path.getsize(path)
     except OSError:
@@ -2562,7 +2657,7 @@ def short_ago(ts):
 
 def _scan_log(log):
     """대화 기록에서 늘어난 부분만 읽어 산출물·백그라운드 명령을 쌓는다. 읽을 수 없는 기록이면 None."""
-    if not log or gemini_header(log):
+    if not log or is_antigravity_log(log) or gemini_header(log):
         return None
     omp = bool(omp_header(log))
     reader = _read_omp if omp else _read_codex if is_codex_log(log) else _read_claude if not is_copilot_log(log) else None
@@ -2699,7 +2794,7 @@ def subagents_of(log):
             busy = not _tail_has(f, b'"session_exit"') and now - mt < 300
             rows.append({'kind': 'subagent', 'state': 'busy' if busy else 'done', 'name': os.path.basename(f)[:-6],
                          'desc': task, 'model': model, 't': mt})
-    elif not is_codex_log(log) and not is_copilot_log(log) and not gemini_header(log):
+    elif not is_codex_log(log) and not is_copilot_log(log) and not is_antigravity_log(log) and not gemini_header(log):
         for meta in glob.glob(os.path.join(base, 'subagents', 'agent-*.meta.json')):
             m = _json_file(meta)
             j = meta[:-len('.meta.json')] + '.jsonl'
@@ -2843,7 +2938,7 @@ def render(t, steps, ws):
     items = steps.get('items') or []
     agent = t.get('agent') or {}
     kind = agent_kind(t)
-    gemini = kind == 'gemini'
+    gemini, antigravity = kind == 'gemini', kind == 'antigravity'
     if t.get('log') or agent.get('prompt') or agent.get('lastAssistantMessage'):
         ask, full = last_turn(t['log']) if t.get('log') else ('', '')
         dg = {'ask': agent.get('prompt') or ask, 'full': agent.get('lastAssistantMessage') or full,
@@ -2855,7 +2950,7 @@ def render(t, steps, ws):
     cid = re.sub(r'[^A-Za-z0-9]', '', t['paneKey'])[-16:]
     new_title = 'New %s session' % {'gemini': 'Gemini CLI', 'omp': 'OMP'}.get(kind, kind.capitalize())
     title_text = steps.get('title') or (new_title if t.get('_pkind') and not t.get('log') else '')
-    if not title_text and gemini:
+    if not title_text and (gemini or antigravity):
         title_text = ' '.join(dg['ask'].split())[:100]
     title = escape(title_text or clean_title(t['title']) or '(untitled)')
     summary = escape(steps.get('summary') or '')
@@ -2873,13 +2968,13 @@ def render(t, steps, ws):
         elif f['state'] == 'blocked':
             f['state'] = 'now'
     log = t.get('log') or ''
-    model = model_of(log) if log else '' if gemini else model_from_screen(read_tail(t['handle']))
+    model = model_of(log) if log else '' if gemini or antigravity else model_from_screen(read_tail(t['handle']))
     if gemini:
         sid = gemini_header(log).get('sessionId', '') if log else ''
     else:
         sid_m = re.search('(' + SESSION_UUID.pattern + r')\.jsonl$', log)
         sid = sid_m.group(1) if sid_m else ''
-    resume = ('gemini --resume ' if gemini else 'codex resume ' if is_codex_log(log)
+    resume = ('agy --conversation ' if antigravity else 'gemini --resume ' if gemini else 'codex resume ' if is_codex_log(log)
               else 'omp --resume ' if t.get('_pkind') == 'omp'
               else 'copilot --resume=' if is_copilot_log(log) else 'claude --resume ') + sid if sid else ''
     stale = ''
@@ -2912,7 +3007,7 @@ def render(t, steps, ws):
     subs, helpers = [], []
     for s in t.get('subs') or []:
         a = s.get('agent') or {}
-        kind, subj, short, ts = ORCH['last'].get(s['paneKey'], ('', '', '', 0))
+        event, subj, short, ts = ORCH['last'].get(s['paneKey'], ('', '', '', 0))
         log = s.get('log')
         if log and is_codex_log(log):
             busy = not codex_turn_done(log)
@@ -2920,7 +3015,7 @@ def render(t, steps, ws):
             busy = a.get('state') == 'working' if a.get('state') else status_of(s) == 'busy'
         sst = 'busy' if busy else 'done'  # 작업 창은 일하는 중이 아니면 끝난 것이다 (대기로 보이지 않게)
         who = agent_kind(s)
-        if kind == 'worker_done':
+        if event == 'worker_done':
             res = subj + (': ' + short if short else '')
         else:  # 보고 메시지가 오르카 기록에서 밀려났으면 대화 기록의 마지막 답에서 한두 문장
             res = gist(last_turn(log)[1]) if log and not busy else ''
@@ -2940,7 +3035,7 @@ def render(t, steps, ws):
     sub_card = ('<div class="subs">%s</div>' % ''.join(
         '<span class="sub %s">↳ %s · <b>%s</b></span>' % (sst, escape(who), SUB_LABEL[sst]) for _, sst, who, _, _ in subs)) if subs else ''
     sidchip = ('<button class="sid" title="Click to copy: %s" onclick="cp(this,\'%s\')">ID %s</button>' % (escape(resume), sid, sid[:8])) if sid else ''
-    shown_model = model or ('Gemini CLI' if gemini else '')
+    shown_model = ('Antigravity · ' + model if model else 'Antigravity') if antigravity else model or ('Gemini CLI' if gemini else '')
     chip = '<i class="model">%s</i>' % escape(shown_model) if shown_model else ''
     # 상세 창: 어디서 도는지는 이동 버튼 이름에, 모델·세션 ID 는 버튼 옆 흐린 한 줄에 (위쪽 줄은 상태·칸 이름만)
     where = t.get('_ext') or 'Orca'
@@ -2968,7 +3063,7 @@ def render(t, steps, ws):
     order = (0, since) if st == 'wait' else (1, -since)  # 오래 기다린 내 차례가 맨 위
     cur_step = next((f for f in flow if f['state'] in ('blocked', 'now')), None)
     t['_info'] = {'ws': ws, 'fail': bool(t.get('_fail')), 'stuck': bool(t.get('_stuck')), 'wid': t['worktreeId'], 'log': log, 'cwd': t.get('worktreePath') or '', 'status': st,
-                  'title': (title_text if gemini else steps.get('title')) or clean_title(t['title']) or (new_title if t.get('_pkind') else ''),
+                  'title': (title_text if gemini or antigravity else steps.get('title')) or clean_title(t['title']) or (new_title if t.get('_pkind') else ''),
                   'step': cur_step['label'] if cur_step else '',
                   'done': sum(1 for f in flow if f['state'] in ('done', 'side')), 'total': len(flow),
                   'model': model, 'since': since, 'handle': t['handle'], 'pane': t['paneKey'], 'order': order, 'helpers': helpers,
@@ -3090,7 +3185,7 @@ def _build():
              and t.get('worktreeId') not in spy and (t.get('ptyId') or '').split('@@')[0] not in spy]
     for t in terms:
         t['paneKey'] = '%s:%s' % (t['tabId'], t['leafId'])
-        t['agent'] = {} if t.get('_pkind') in ('omp', 'gemini') else agents.get(t['paneKey']) or t.get('agent')
+        t['agent'] = {} if t.get('_pkind') in ('omp', 'gemini', 'antigravity') else agents.get(t['paneKey']) or t.get('agent')
         # 지금 화면에 안 띄운 워크스페이스의 창은 worktreeId 가 부모로 뭉개져 나온다. 실제 소속은 ptyId 앞부분에 있다
         spawn = (t.get('ptyId') or '').split('@@')[0]
         if spawn in worktrees:
@@ -3758,8 +3853,9 @@ def serve():
             return self.send(200, 'Moved'.encode())
         if not info:
             return self.send(404, 'Unknown session'.encode())
-        if info.get('kind') == 'gemini':
-            return self.send(409, b'Gemini CLI sessions can be grouped, but cannot be moved between workspaces yet.')
+        if info.get('kind') in ('gemini', 'antigravity'):
+            provider = 'Antigravity' if info['kind'] == 'antigravity' else 'Gemini CLI'
+            return self.send(409, (provider + ' sessions can be grouped, but cannot be moved between workspaces yet.').encode())
         if is_copilot_log(info.get('log') or ''):
             return self.send(409, 'Copilot sessions can be grouped, but cannot be moved between workspaces yet.'.encode())
         if info['handle'].startswith('proc_'):

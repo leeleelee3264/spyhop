@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>See which of your AI coding sessions is waiting for you.</b><br>
-  <sub>Spyhop puts Claude Code, Codex, GitHub Copilot CLI, Gemini CLI and OMP sessions on one board, with how far each one has come: done, now, next.</sub>
+  <sub>Spyhop puts Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, Antigravity CLI and OMP sessions on one board, with how far each one has come: done, now, next.</sub>
 </p>
 
 <p align="center">
@@ -69,6 +69,8 @@ The board opens in its own window, and the orca in the menu bar shows how many s
 Closing the window keeps the orca in the menu bar; **Start at login** in Settings opens it there at login.
 
 Using Gemini CLI? [Link its bundled status extension](docs/guide.md#add-gemini-cli-sessions) once, then restart your Gemini sessions.
+
+Antigravity CLI (`agy`) needs no extension. [Open a conversation](docs/guide.md#add-antigravity-cli-sessions) and Spyhop will find it.
 
 ### Update
 
