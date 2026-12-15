@@ -70,6 +70,8 @@ gemini extensions link /Applications/Spyhop.app/Contents/Resources/spyhop/gemini
 
 The extension writes the session ID, transcript path, folder, process ID and start time, and whether Gemini is working to `~/.spyhop/gemini/`. It does not write prompts or replies. Spyhop reads Gemini's existing transcript for steps and replies, using the summarizer selected in Spyhop. Gemini cards can be grouped by topic but cannot be moved between Orca workspaces.
 
+A tool approval prompt shows **My turn**. Gemini does not report the approval click to extensions, so the card returns to **Working** when the tool finishes or the next model request starts.
+
 To disconnect Gemini CLI, run `gemini extensions uninstall spyhop-status` and restart Gemini CLI.
 
 ### Move a session to another Orca workspace

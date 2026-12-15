@@ -1,22 +1,9 @@
 {
   "newFeatures": [
     {
-      "title": "A detail window with tabs",
-      "detail": "The right side of the detail window now has tabs: Outputs, TODO, Background and Reply. Drag a tab to reorder it; the order is kept for every session and across restarts. To see everything at once, the expand button at the right of the tab row stacks them in one list."
-    },
-    {
-      "title": "Outputs and background work",
-      "detail": "Outputs lists the latest 3 files, pull requests and Slack messages a session made; click one to open it. Background shows running subagents and background commands, plus the latest 3 that finished, failed or stopped. The model line shows the OMP advisor when one is attached."
-    },
-    {
-      "title": "Move OMP sessions between Orca workspaces",
-      "detail": "Drag an OMP card to another Orca workspace and the session resumes there. The old omp process exits first, so one conversation never runs twice."
+      "title": "Gemini CLI sessions",
+      "detail": "Link the bundled Spyhop status extension in Gemini CLI and restart Gemini. The board shows its model, latest reply, exact resume command and when it needs tool approval."
     }
   ],
-  "fixes": [
-    {
-      "title": "Rows no longer squeeze into a few letters",
-      "detail": "Detail rows use two lines, so names and details stay readable in a narrow window. File names keep their extension when cut."
-    }
-  ]
+  "fixes": []
 }

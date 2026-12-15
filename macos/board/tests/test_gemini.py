@@ -85,6 +85,17 @@ class GeminiTest(unittest.TestCase):
         update(path, request, 11, 100, 'one', 'SessionEnd')
         self.assertFalse(path.exists())
 
+    def test_permission_wait_and_return_to_work(self):
+        update = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'gemini/status.py'))['update']
+        path = self.registry / '11.json'
+        request = {'cwd': str(self.root), 'transcript_path': 'native.jsonl'}
+        for resume in ('AfterTool', 'BeforeModel'):
+            for event, expected in [('BeforeAgent', 'busy'), ('Notification', 'wait'),
+                                    (resume, 'busy'), ('AfterAgent', 'wait')]:
+                update(path, request, 11, 100, 'one', event)
+                proc = {**json.loads(path.read_text()), 'kind': 'gemini'}
+                self.assertEqual(B.status_of({'title': '', '_proc': proc}), expected)
+
     def test_summary_increment_reads_new_visible_content_not_thoughts_or_tools(self):
         data = self.session(11)
         log = data['log']

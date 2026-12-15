@@ -15,7 +15,10 @@ def publish(event):
     path = root / ('%d.json' % pid)
     name = event['hook_event_name']
     sid = event['session_id']
-    if name not in ('SessionStart', 'SessionEnd', 'BeforeAgent', 'AfterAgent'):
+    if name == 'Notification' and event.get('notification_type') != 'ToolPermission':
+        return
+    if name not in ('SessionStart', 'SessionEnd', 'BeforeAgent', 'AfterAgent',
+                    'Notification', 'AfterTool', 'BeforeModel'):
         return
     row = subprocess.check_output(['/bin/ps', '-o', 'tty=,lstart=', '-p', str(pid)],
                                   env={'LC_ALL': 'C'}, text=True, timeout=1).split()
@@ -39,7 +42,7 @@ def update(path, event, pid, start, sid, name):
             path.unlink(missing_ok=True)
         return
     # 초기 프롬프트가 SessionStart 완료 전에 달릴 수 있다. 늦은 시작 신호가 턴 상태를 덮지 않게 한다.
-    busy = previous['busy'] if same and name == 'SessionStart' else name == 'BeforeAgent'
+    busy = previous['busy'] if same and name == 'SessionStart' else name in ('BeforeAgent', 'AfterTool', 'BeforeModel')
     log = event.get('transcript_path') or (previous.get('log') if same else None)
     tmp = path.with_suffix('.%d.tmp' % os.getpid())
     try:
