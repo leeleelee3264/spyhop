@@ -1,8 +1,8 @@
 {
   "newFeatures": [
     {
-      "title": "Gemini CLI sessions",
-      "detail": "Link the bundled Spyhop status extension in Gemini CLI and restart Gemini. The board shows its model, latest reply, exact resume command and when it needs tool approval."
+      "title": "Antigravity CLI sessions",
+      "detail": "Open or resume an agy conversation. Spyhop finds the running terminal and shows its model, latest reply, turn status and resume command without an extra extension."
     }
   ],
   "fixes": []

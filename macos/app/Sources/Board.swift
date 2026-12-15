@@ -136,7 +136,7 @@ enum Board {
         for line in (output("/bin/ps", ["-axo", "comm="]) ?? "").split(separator: "\n") {
             let comm = String(line)
             let name = (comm as NSString).lastPathComponent
-            if name == "claude" || name == "codex" || name == "copilot" || comm.range(of: #"/claude/versions/\d[\w.-]*$"#, options: .regularExpression) != nil {
+            if name == "claude" || name == "codex" || name == "copilot" || name == "agy" || comm.range(of: #"/claude/versions/\d[\w.-]*$"#, options: .regularExpression) != nil {
                 return true
             }
         }
