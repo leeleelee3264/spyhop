@@ -1,0 +1,8 @@
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "exec /usr/bin/python3 \"$SPYHOP_GEMINI_HOOK\"", "env": {"SPYHOP_GEMINI_HOOK": "${extensionPath}/status.py"}, "timeout": 2000}]}],
+    "BeforeAgent": [{"hooks": [{"type": "command", "command": "exec /usr/bin/python3 \"$SPYHOP_GEMINI_HOOK\"", "env": {"SPYHOP_GEMINI_HOOK": "${extensionPath}/status.py"}, "timeout": 2000}]}],
+    "AfterAgent": [{"hooks": [{"type": "command", "command": "exec /usr/bin/python3 \"$SPYHOP_GEMINI_HOOK\"", "env": {"SPYHOP_GEMINI_HOOK": "${extensionPath}/status.py"}, "timeout": 2000}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "exec /usr/bin/python3 \"$SPYHOP_GEMINI_HOOK\"", "env": {"SPYHOP_GEMINI_HOOK": "${extensionPath}/status.py"}, "timeout": 2000}]}]
+  }
+}

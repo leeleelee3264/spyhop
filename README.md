@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>See which of your AI coding sessions is waiting for you.</b><br>
-  <sub>Spyhop puts every Claude Code, Codex, GitHub Copilot CLI and OMP session on one board, with how far each one has come: done, now, next.</sub>
+  <sub>Spyhop puts Claude Code, Codex, GitHub Copilot CLI, Gemini CLI and OMP sessions on one board, with how far each one has come: done, now, next.</sub>
 </p>
 
 <p align="center">
@@ -67,6 +67,8 @@ open -a Spyhop
 The board opens in its own window, and the orca in the menu bar shows how many sessions are waiting for you. Start or keep a Claude Code or Codex session running and it shows up as a card within a few seconds. Click a card to see every step, the last reply and its TODO list. **Go to session** jumps to that pane or tab.
 
 Closing the window keeps the orca in the menu bar; **Start at login** in Settings opens it there at login.
+
+Using Gemini CLI? [Link its bundled status extension](docs/guide.md#add-gemini-cli-sessions) once, then restart your Gemini sessions.
 
 ### Update
 

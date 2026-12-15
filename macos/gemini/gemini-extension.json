@@ -1,0 +1,5 @@
+{
+  "name": "spyhop-status",
+  "version": "1.0.0",
+  "description": "Shares local Gemini CLI session status with Spyhop."
+}

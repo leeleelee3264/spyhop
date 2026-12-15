@@ -60,6 +60,18 @@ Start OMP once after installing Spyhop, open Spyhop, then restart your OMP sessi
 
 Nothing to set up: running `copilot` sessions show up on their own. Moving Copilot sessions between Orca workspaces is not supported yet. Details are under [GitHub Copilot CLI](#github-copilot-cli) in Reference.
 
+### Add Gemini CLI sessions
+
+Link the extension from the Spyhop app and restart Gemini CLI. Tested with Gemini CLI 0.73.0.
+
+```sh
+gemini extensions link /Applications/Spyhop.app/Contents/Resources/spyhop/gemini
+```
+
+The extension writes the session ID, transcript path, folder, process ID and start time, and whether Gemini is working to `~/.spyhop/gemini/`. It does not write prompts or replies. Spyhop reads Gemini's existing transcript for steps and replies, using the summarizer selected in Spyhop. Gemini cards can be grouped by topic but cannot be moved between Orca workspaces.
+
+To disconnect Gemini CLI, run `gemini extensions uninstall spyhop-status` and restart Gemini CLI.
+
 ### Move a session to another Orca workspace
 
 Drag its card to another column. The Orca pane moves there and the conversation continues in its original folder. Only sessions showing **My turn** can be moved, and only inside Orca.
@@ -118,7 +130,7 @@ Settings and topic groups live in `~/.spyhop`; summaries and board state in `/tm
 
 ## How it works
 
-- **Finding sessions.** Spyhop looks at the running `claude`, `codex`, `copilot` and OMP programs, so sessions show up wherever you start them. Orca, when present, adds exact panes, workspaces and cross-check links.
+- **Finding sessions.** Spyhop looks at running Claude Code, Codex, Copilot CLI, OMP and Gemini CLI sessions. Orca, when present, adds exact panes, workspaces and cross-check links.
 - **Summaries.** Only sessions whose transcript changed are summarized, at most once a minute each (every 3 or 5 minutes at the 30 s or 60 s update interval), and only the new part is sent. Idle sessions cost nothing. Measured over 30 minutes with 6 sessions open: 53 summarizer calls, about 4,500 characters each.
 - **Privacy.** The only thing that leaves your Mac is the transcript, sent to the summarizer model you picked, with anything that looks like a key or password masked first.
 - **Updates.** Spyhop checks for stable releases, shows a single update notice, and lets you review the offered version’s complete release notes before installing. It reopens automatically after installation. After an upgrade, the installed version’s New Features and Fixes appear once.

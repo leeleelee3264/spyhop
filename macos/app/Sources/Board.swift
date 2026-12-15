@@ -131,7 +131,7 @@ enum Board {
         a.compare(b, options: .numeric) == .orderedDescending
     }
 
-    /// 메뉴바가 하던 일: 감시가 꺼져 있을 때 Claude·Codex·Copilot·OMP 가 떠 있으면 다시 켤 이유가 있다
+    /// 감시가 꺼져 있을 때 에이전트 세션이 떠 있으면 다시 켤 이유가 있다.
     static func agentsRunning() -> Bool {
         for line in (output("/bin/ps", ["-axo", "comm="]) ?? "").split(separator: "\n") {
             let comm = String(line)
@@ -140,16 +140,17 @@ enum Board {
                 return true
             }
         }
-        // OMP 는 상태 확장이 남긴 파일로 안다
-        let dir = home + "/omp"
-        for f in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where f.hasSuffix(".json") {
-            // 서버(omp_sessions·agent_pids)와 같은 기준: 형식이 맞고, 그 번호의 프로그램이 기록된 시각에 시작했을 때만
-            guard let d = FileManager.default.contents(atPath: dir + "/" + f),
-                  let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                  let n = j["pid"] as? Int, let pid = Int32(exactly: n), pid > 0, let start = j["start"] as? Double,
-                  (j["busy"] as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) == true, j["cwd"] is String, j["sid"] is String,
-                  let born = startTime(pid), abs(born - start) < 5 else { continue }
-            return true
+        // OMP와 Gemini CLI는 상태 확장이 남긴 파일을 서버와 같은 기준으로 확인한다.
+        for kind in ["omp", "gemini"] {
+            let dir = home + "/" + kind
+            for f in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where f.hasSuffix(".json") {
+                guard let d = FileManager.default.contents(atPath: dir + "/" + f),
+                      let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      let n = j["pid"] as? Int, let pid = Int32(exactly: n), pid > 0, let start = j["start"] as? Double,
+                      (j["busy"] as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) == true, j["cwd"] is String, j["sid"] is String,
+                      let born = startTime(pid), abs(born - start) < 5 else { continue }
+                return true
+            }
         }
         return false
     }

@@ -20,6 +20,7 @@ rm -f "$out/Spyhop-arm64" "$out/Spyhop-x86_64"
 
 # 보드 서버와 화면(앱 전용 사본, macos/board)
 cp macos/board/board.py macos/board/orca_art.py macos/board/panel.html LICENSE "$app/Contents/Resources/spyhop/"
+cp -R macos/gemini "$app/Contents/Resources/spyhop/gemini"
 cp macos/app/Resources/AppIcon.icns macos/app/Resources/MenuBarIcon.png "$app/Contents/Resources/"
 # 릴리즈 전 whats-new.json에 이번 버전의 신규 기능과 수정을 빠짐없이 작성한다.
 cp macos/app/Resources/updates.js macos/app/Resources/whats-new.json macos/app/Resources/install-update.py "$app/Contents/Resources/"

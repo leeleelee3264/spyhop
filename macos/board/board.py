@@ -324,7 +324,7 @@ def agent_kind(t):
     if title.endswith(' - GitHub Copilot'):
         return 'copilot'
     kind = (t.get('agent') or {}).get('agentType')
-    if kind in ('claude', 'codex', 'omp', 'copilot'):
+    if kind in ('claude', 'codex', 'omp', 'copilot', 'gemini'):
         return kind
     head = title[:1]
     if head in CLAUDE_MARKS:  # 클로드 코드만 쓰는 기호(✳ 쉬는 중, ✶✻ 등 일하는 중)
@@ -484,20 +484,23 @@ def transcript(path, start=0):
     """대화 기록을 U:/A: 줄로. start 를 주면 그 바이트 위치 뒤에 새로 쌓인 부분만 읽는다.
     start 는 늘 줄의 시작이다(line_end 로 저장). 끝이 안 난 마지막 줄은 다음 번에 읽는다."""
     msgs = []
+    gemini = bool(gemini_header(path))
     with open(path, 'rb') as fh:
         fh.seek(start)
         # 한 줄씩 읽는다. 통째로 읽으면 큰 기록(수십 MB)에서 순간 수백 MB 를 잡고, 그 메모리가 프로세스에 그대로 남는다
         for raw in fh:
             if not raw.endswith(b'\n'):
                 break  # 끝이 안 난 마지막 줄은 다음 번에 읽는다
-            if b'"user"' not in raw and b'"assistant"' not in raw and b'"message"' not in raw \
+            if not gemini and b'"user"' not in raw and b'"assistant"' not in raw and b'"message"' not in raw \
                     and not raw.startswith((b'{"type":"user.message"', b'{"type":"assistant.message"')):
                 continue  # 도구 결과·메타 줄은 풀어 보지 않는다
             try:
                 d = json.loads(raw)
             except ValueError:
                 continue
-            if d.get('type') in ('user', 'assistant') and not d.get('isMeta'):       # Claude
+            if gemini:
+                role, text = gemini_turn(d)
+            elif d.get('type') in ('user', 'assistant') and not d.get('isMeta'):       # Claude
                 role, text = d['type'], text_of(d.get('message', {}).get('content'))
             elif d.get('type') == 'response_item' and d.get('payload', {}).get('type') == 'message':  # Codex
                 p = d['payload']
@@ -953,10 +956,14 @@ def install_omp_extension(agent_dir=None):
         sys.stderr.write('OMP status extension: %s\n' % e)
 
 
-def omp_sessions():
-    """OMP 기본 확장이 기록한 정확한 PID·세션만 읽는다. Bun 전체를 AI로 취급하지 않는다."""
+GEMINI_STATE_DIR = os.path.expanduser('~/.spyhop/gemini')
+SESSION_UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+
+
+def registered_sessions(directory):
+    """확장이 기록한 정확한 PID·세션만 읽는다. Bun과 Node 전체를 AI로 취급하지 않는다."""
     out = {}
-    for path in glob.glob(os.path.join(OMP_STATE_DIR, '*.json')):
+    for path in glob.glob(os.path.join(directory, '*.json')):
         try:
             with open(path, encoding='utf-8') as f:
                 d = json.load(f)
@@ -968,6 +975,36 @@ def omp_sessions():
         except (OSError, ValueError, TypeError, AttributeError):
             continue
     return out
+
+
+def omp_sessions():
+    return registered_sessions(OMP_STATE_DIR)
+
+
+@per_file
+def gemini_header(path):
+    if not (os.path.basename(path).startswith('session-') and path.endswith('.jsonl')):
+        return {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            d = json.loads(f.readline())
+        if (isinstance(d, dict) and d.get('kind') == 'main' and isinstance(d.get('projectHash'), str)
+                and SESSION_UUID.fullmatch(str(d.get('sessionId') or ''))):
+            return d
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def gemini_turn(d):
+    role = d.get('type') if isinstance(d, dict) else None
+    if role not in ('user', 'gemini'):
+        return None, ''
+    content = d.get('content')
+    if isinstance(content, list):
+        content = '\n'.join(p['text'] for p in content
+                            if isinstance(p, dict) and isinstance(p.get('text'), str) and not p.get('thought'))
+    return 'assistant' if role == 'gemini' else role, content if isinstance(content, str) else ''
 
 
 @per_file
@@ -988,7 +1025,7 @@ def omp_header(path):
 
 def agent_pids():
     """지금 살아 있는 AI 프로그램 번호 모음 (새 세션이 생기거나 끝났는지 2초마다 보는 데 쓴다)"""
-    registered = omp_sessions()
+    registered = {**omp_sessions(), **registered_sessions(GEMINI_STATE_DIR)}
     return {r[0] for r in _agent_rows() if proc_kind(r[4]) or (r[0] in registered and abs(registered[r[0]]['start'] - r[3]) < 5)}
 
 
@@ -1028,11 +1065,13 @@ def agent_procs():
             pid, seen = parent.get(pid, 0), seen + 1
         return False
     agents, daemons = {}, []
-    omp = omp_sessions()
+    omp, gemini = omp_sessions(), registered_sessions(GEMINI_STATE_DIR)
     for pid, ppid, tty, start, comm in rows:
         base = proc_kind(comm)
         if pid in omp and abs(omp[pid]['start'] - start) < 5:
             base = 'omp'
+        elif pid in gemini and abs(gemini[pid]['start'] - start) < 5:
+            base = 'gemini'
         if not base or mine(pid):
             continue
         agents[pid] = {'pid': pid, 'kind': base, 'tty': tty, 'start': start}
@@ -1042,6 +1081,15 @@ def agent_procs():
             log = d.get('log')
             if isinstance(log, str) and omp_header(log).get('id') == d.get('sid'):
                 agents[pid]['log'] = log
+        elif base == 'gemini':
+            d = gemini[pid]
+            a = agents[pid]
+            a.update(busy=d['busy'], cwd=d['cwd'], how='gemini:hook')
+            log = d.get('log')
+            if isinstance(log, str) and gemini_header(log).get('sessionId') == d['sid']:
+                a['log'] = log
+            else:
+                a['why'] = 'gemini:transcript-not-written-yet'
     if not agents:
         _PROC_CACHE.update(at=time.time(), data={})
         return {}
@@ -1197,7 +1245,7 @@ def outside_terms():
             last = a['start'] * 1000
         t = {'handle': 'proc_%d' % a['pid'], 'title': a.get('name') or '', 'tabId': 'proc', 'leafId': str(a['pid']), 'worktreeId': wid,
              'worktreePath': cwd, 'ptyId': '', 'lastOutputAt': last, '_proc': a, '_ext': label}
-        if a['kind'] in ('claude', 'copilot') and 'busy' in a:
+        if a['kind'] in ('claude', 'copilot', 'gemini') and 'busy' in a:
             t['agent'] = {'state': 'working' if a['busy'] else 'done'}
         out.append(t)
     return out, wts
@@ -1308,6 +1356,8 @@ def _session_title(a):
         return omp_header(log).get('title', '')
     if is_copilot_log(log):
         return copilot_name(log)
+    if a.get('kind') == 'gemini':
+        return 'Gemini CLI'
     custom, auto = ai_title(log)
     return custom or auto or ''
 
@@ -1503,6 +1553,9 @@ def match_sessions(terms, worktrees):
             if kind == 'copilot':  # Copilot 은 실행 중인 프로그램으로만 찾는다 (제목으로 기록을 맞추지 않는다)
                 why(t, 'process-unresolved', kind='copilot', reason='no Copilot session lock for this pane yet')
                 continue
+            if kind == 'gemini':
+                why(t, 'process-unresolved', kind=kind, reason='no Gemini transcript from the status extension yet')
+                continue
             if t.get('_pkind') == 'codex':  # 프로그램이 Codex 면 클로드 쪽 짝 맞추기는 하지 않는다
                 rest.append(t)
                 continue
@@ -1644,6 +1697,15 @@ def model_of(path):
             f.seek(max(0, os.path.getsize(path) - 400000))
             tail = f.read().decode('utf-8', 'ignore')
     except OSError:
+        return ''
+    if gemini_header(path):
+        for line in reversed(tail.splitlines()):
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get('type') == 'gemini' and isinstance(d.get('model'), str):
+                return d['model']
         return ''
     if omp_header(path):
         model = ''
@@ -1842,7 +1904,7 @@ def status_of(t):
     if agent.get('state'):
         state = 'busy' if agent['state'] == 'working' else 'idle'
     proc = t.get('_proc') or {}
-    if proc.get('kind') in ('claude', 'omp', 'copilot') and 'busy' in proc:
+    if proc.get('kind') in ('claude', 'omp', 'copilot', 'gemini') and 'busy' in proc:
         # 클로드가 직접 적는 상태(~/.claude/sessions/<pid>.json)를 가장 믿는다. 오르카 쪽 표시는 끝난 뒤에도 working 으로 남을 때가 있다
         state = 'busy' if proc['busy'] else 'idle'
     if state == 'unknown' and is_codex_log(t.get('log')):
@@ -1859,6 +1921,7 @@ TURN_CACHE = {}
 def last_turn(path):
     """대화 기록의 마지막 사용자 요청과 마지막 AI 답 (상세 창 원문 칸용)."""
     ask = reply = ''
+    gemini = bool(gemini_header(path))
     with open(path, 'rb') as fh:
         fh.seek(max(0, fh.seek(0, 2) - 400000))
         lines = fh.read().decode('utf-8', 'ignore').splitlines()
@@ -1867,7 +1930,9 @@ def last_turn(path):
             d = json.loads(line)
         except ValueError:
             continue
-        if d.get('type') in ('user', 'assistant') and not d.get('isMeta'):       # Claude
+        if gemini:
+            role, text = gemini_turn(d)
+        elif d.get('type') in ('user', 'assistant') and not d.get('isMeta'):       # Claude
             role, text = d['type'], text_of(d.get('message', {}).get('content'))
         elif d.get('type') == 'response_item' and d.get('payload', {}).get('type') == 'message':  # Codex
             role, text = d['payload'].get('role'), text_of(d['payload'].get('content'))
@@ -1901,10 +1966,24 @@ def turn_times(path):
         return hit[1], hit[2]
     from datetime import datetime
     last_ai = last_user = None
+    gemini = bool(gemini_header(path))
     with open(path, 'rb') as f:
         f.seek(max(0, size - 800000))
         for line in f.read().decode('utf-8', 'ignore').splitlines():
             if '"timestamp"' not in line:
+                continue
+            if gemini:
+                try:
+                    d = json.loads(line)
+                    role, text = gemini_turn(d)
+                    if text and not text.startswith('<'):
+                        ts = datetime.fromisoformat(d['timestamp'].replace('Z', '+00:00')).timestamp()
+                        if role == 'assistant':
+                            last_ai = ts
+                        elif role == 'user':
+                            last_user = ts
+                except (ValueError, KeyError, TypeError):
+                    pass
                 continue
             ai = '"type":"assistant"' in line or '"role":"assistant"' in line or '"task_complete"' in line or \
                  line.startswith('{"type":"assistant.turn_end"')  # Copilot
@@ -2483,7 +2562,7 @@ def short_ago(ts):
 
 def _scan_log(log):
     """대화 기록에서 늘어난 부분만 읽어 산출물·백그라운드 명령을 쌓는다. 읽을 수 없는 기록이면 None."""
-    if not log:
+    if not log or gemini_header(log):
         return None
     omp = bool(omp_header(log))
     reader = _read_omp if omp else _read_codex if is_codex_log(log) else _read_claude if not is_copilot_log(log) else None
@@ -2620,7 +2699,7 @@ def subagents_of(log):
             busy = not _tail_has(f, b'"session_exit"') and now - mt < 300
             rows.append({'kind': 'subagent', 'state': 'busy' if busy else 'done', 'name': os.path.basename(f)[:-6],
                          'desc': task, 'model': model, 't': mt})
-    elif not is_codex_log(log) and not is_copilot_log(log):
+    elif not is_codex_log(log) and not is_copilot_log(log) and not gemini_header(log):
         for meta in glob.glob(os.path.join(base, 'subagents', 'agent-*.meta.json')):
             m = _json_file(meta)
             j = meta[:-len('.meta.json')] + '.jsonl'
@@ -2763,6 +2842,8 @@ def render(t, steps, ws):
         steps = {'fail': True, 'err': str(e)}
     items = steps.get('items') or []
     agent = t.get('agent') or {}
+    kind = agent_kind(t)
+    gemini = kind == 'gemini'
     if t.get('log') or agent.get('prompt') or agent.get('lastAssistantMessage'):
         ask, full = last_turn(t['log']) if t.get('log') else ('', '')
         dg = {'ask': agent.get('prompt') or ask, 'full': agent.get('lastAssistantMessage') or full,
@@ -2772,8 +2853,11 @@ def render(t, steps, ws):
     st = status_of(t)
     since = since_of(t, st)
     cid = re.sub(r'[^A-Za-z0-9]', '', t['paneKey'])[-16:]
-    title = escape(steps.get('title') or ('New %s session' % ('OMP' if t['_pkind'] == 'omp' else t['_pkind'].capitalize()) if t.get('_pkind') and not t.get('log') else '')
-                   or clean_title(t['title']) or '(untitled)')
+    new_title = 'New %s session' % {'gemini': 'Gemini CLI', 'omp': 'OMP'}.get(kind, kind.capitalize())
+    title_text = steps.get('title') or (new_title if t.get('_pkind') and not t.get('log') else '')
+    if not title_text and gemini:
+        title_text = ' '.join(dg['ask'].split())[:100]
+    title = escape(title_text or clean_title(t['title']) or '(untitled)')
     summary = escape(steps.get('summary') or '')
     reply = escape(steps.get('last_reply') or dg['recap'] or '')  # 터미널 recap 은 영어로 나올 때가 있어 DeepSeek 요약(한국어)을 먼저 쓴다
     done = sum(1 for i in items if i['state'] == 'done')
@@ -2788,11 +2872,16 @@ def render(t, steps, ws):
             t['_fixed_now'] = f['label']
         elif f['state'] == 'blocked':
             f['state'] = 'now'
-    model = model_of(t.get('log')) if t.get('log') else model_from_screen(read_tail(t['handle']))
-    sid_m = re.search(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$', t.get('log') or '')
-    sid = sid_m.group(1) if sid_m else ''
-    resume = ('codex resume ' if is_codex_log(t.get('log')) else 'omp --resume ' if t.get('_pkind') == 'omp'
-              else 'copilot --resume=' if is_copilot_log(t.get('log')) else 'claude --resume ') + sid if sid else ''
+    log = t.get('log') or ''
+    model = model_of(log) if log else '' if gemini else model_from_screen(read_tail(t['handle']))
+    if gemini:
+        sid = gemini_header(log).get('sessionId', '') if log else ''
+    else:
+        sid_m = re.search('(' + SESSION_UUID.pattern + r')\.jsonl$', log)
+        sid = sid_m.group(1) if sid_m else ''
+    resume = ('gemini --resume ' if gemini else 'codex resume ' if is_codex_log(log)
+              else 'omp --resume ' if t.get('_pkind') == 'omp'
+              else 'copilot --resume=' if is_copilot_log(log) else 'claude --resume ') + sid if sid else ''
     stale = ''
     e = steps.get('err') or ''
     ok = steps.get('ok_at')
@@ -2851,11 +2940,12 @@ def render(t, steps, ws):
     sub_card = ('<div class="subs">%s</div>' % ''.join(
         '<span class="sub %s">↳ %s · <b>%s</b></span>' % (sst, escape(who), SUB_LABEL[sst]) for _, sst, who, _, _ in subs)) if subs else ''
     sidchip = ('<button class="sid" title="Click to copy: %s" onclick="cp(this,\'%s\')">ID %s</button>' % (escape(resume), sid, sid[:8])) if sid else ''
-    chip = '<i class="model">%s</i>' % escape(model) if model else ''
+    shown_model = model or ('Gemini CLI' if gemini else '')
+    chip = '<i class="model">%s</i>' % escape(shown_model) if shown_model else ''
     # 상세 창: 어디서 도는지는 이동 버튼 이름에, 모델·세션 ID 는 버튼 옆 흐린 한 줄에 (위쪽 줄은 상태·칸 이름만)
     where = t.get('_ext') or 'Orca'
     adv = advisor_of(t.get('log'))
-    mtxt = model + (' + %s advisor' % adv if adv and model else '')
+    mtxt = shown_model + (' + %s advisor' % adv if adv and model else '')
     meta = '<span class="mline">%s%s</span>' % (escape(mtxt) + (' · ' if sid else '') if mtxt else '', sidchip)
     outs, agents = outputs_of(t.get('log')), background_of(t.get('log'))
     card = ('<a class="card %s" href="#c%s" draggable="false" data-h="%s" data-st="%s" data-wid="%s" data-log="%s" data-title="%s"><div class="row"><span><b class="badge">%s</b>%s</span><small>%s</small></div>'
@@ -2877,7 +2967,8 @@ def render(t, steps, ws):
                              'reply': (0, render_reply(reply, dg))}), ''))
     order = (0, since) if st == 'wait' else (1, -since)  # 오래 기다린 내 차례가 맨 위
     cur_step = next((f for f in flow if f['state'] in ('blocked', 'now')), None)
-    t['_info'] = {'ws': ws, 'fail': bool(t.get('_fail')), 'stuck': bool(t.get('_stuck')), 'wid': t['worktreeId'], 'log': t.get('log') or '', 'cwd': t.get('worktreePath') or '', 'status': st, 'title': steps.get('title') or clean_title(t['title']) or ('New %s session' % t['_pkind'].capitalize() if t.get('_pkind') else ''),
+    t['_info'] = {'ws': ws, 'fail': bool(t.get('_fail')), 'stuck': bool(t.get('_stuck')), 'wid': t['worktreeId'], 'log': log, 'cwd': t.get('worktreePath') or '', 'status': st,
+                  'title': (title_text if gemini else steps.get('title')) or clean_title(t['title']) or (new_title if t.get('_pkind') else ''),
                   'step': cur_step['label'] if cur_step else '',
                   'done': sum(1 for f in flow if f['state'] in ('done', 'side')), 'total': len(flow),
                   'model': model, 'since': since, 'handle': t['handle'], 'pane': t['paneKey'], 'order': order, 'helpers': helpers,
@@ -2886,7 +2977,7 @@ def render(t, steps, ws):
     # 오르카 사이드바 플러그인용: 보드 상세 창에 보이는 것을 그대로 넘긴다(메뉴바 패널은 이 칸들을 안 읽는다)
     mine = load_overrides().get(os.path.basename(t.get('log') or ''), {})
     t['_info'].update({
-        'where': where, 'sid': sid, 'resume': resume,
+        'where': where, 'sid': sid, 'resume': resume, 'kind': kind,
         'steps': [{'label': f['label'], 'state': f['state'], 'detail': f.get('detail') or ''} for f in flow],
         'todo': [{'label': i.get('label', ''), 'state': mine.get(i.get('label', '')) or i.get('state')} for i in items],
         'ask': (dg.get('ask') or '')[:200],
@@ -2999,7 +3090,7 @@ def _build():
              and t.get('worktreeId') not in spy and (t.get('ptyId') or '').split('@@')[0] not in spy]
     for t in terms:
         t['paneKey'] = '%s:%s' % (t['tabId'], t['leafId'])
-        t['agent'] = {} if t.get('_pkind') == 'omp' else agents.get(t['paneKey']) or t.get('agent')  # 오르카 밖 세션은 실행 기록의 일하는 중/대기를 그대로 둔다
+        t['agent'] = {} if t.get('_pkind') in ('omp', 'gemini') else agents.get(t['paneKey']) or t.get('agent')
         # 지금 화면에 안 띄운 워크스페이스의 창은 worktreeId 가 부모로 뭉개져 나온다. 실제 소속은 ptyId 앞부분에 있다
         spawn = (t.get('ptyId') or '').split('@@')[0]
         if spawn in worktrees:
@@ -3667,6 +3758,8 @@ def serve():
             return self.send(200, 'Moved'.encode())
         if not info:
             return self.send(404, 'Unknown session'.encode())
+        if info.get('kind') == 'gemini':
+            return self.send(409, b'Gemini CLI sessions can be grouped, but cannot be moved between workspaces yet.')
         if is_copilot_log(info.get('log') or ''):
             return self.send(409, 'Copilot sessions can be grouped, but cannot be moved between workspaces yet.'.encode())
         if info['handle'].startswith('proc_'):
