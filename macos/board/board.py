@@ -20,6 +20,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
+from itertools import chain
+from pathlib import Path
 
 import orca_art  # 범고래 그림 원본 (같은 폴더)
 
@@ -480,6 +482,90 @@ def codex_files(worktree_path):
     return [f for f in _CODEX_LIST['files'] if os.path.exists(f) and codex_cwd(f) == worktree_path]
 
 
+@per_file
+def codex_header(path):
+    try:
+        with open(path, 'rb') as stream:
+            line = stream.readline(2 * 1024 * 1024)
+            if b'"session_meta"' not in line:
+                return {}
+            row = json.loads(line)
+        if isinstance(row, dict) and row.get('type') == 'session_meta' and isinstance(row.get('payload'), dict):
+            payload = row['payload']
+            return {k: payload[k] for k in ('id', 'cwd', 'history_base', 'forked_from_id',
+                                             'forked_from_ordinal_exclusive') if k in payload}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def codex_inherited(path, seen=()):
+    """A paginated fork owns only the prefix recorded at creation, never subsequent turns."""
+    if not is_codex_log(path):
+        return
+    child = Path(path)
+    meta = codex_header(path)
+    ref = meta.get('history_base')
+    if not isinstance(ref, dict) or len(seen) >= 12 or len(child.parents) < 4:
+        return
+    parent, end, count = (ref.get(k) for k in ('thread_id', 'end_byte_offset', 'end_ordinal_exclusive'))
+    if not isinstance(parent, str) or not SESSION_UUID.fullmatch(parent) or parent in seen or parent == meta.get('id'):
+        return
+    if meta.get('forked_from_id', parent) != parent or meta.get('forked_from_ordinal_exclusive', count) != count:
+        return
+    if any(type(n) is not int or n <= 0 for n in (end, count)):
+        return
+    root = child.parents[3]
+    if (root.name != 'sessions' or not meta.get('cwd') or not isinstance(meta.get('id'), str)
+            or not child.name.endswith('-' + meta['id'] + '.jsonl')):
+        return
+    try:
+        matches = list(root.glob('*/*/*/rollout-*-' + parent + '.jsonl'))
+        if len(matches) != 1:
+            return
+        source = matches[0]
+        if source.resolve() != root.resolve() / source.relative_to(root) or not source.is_file():
+            return
+        info = codex_header(str(source))
+        if info.get('id') != parent or info.get('cwd') != meta['cwd']:
+            return
+        with source.open('rb') as stream:
+            if end > os.fstat(stream.fileno()).st_size:
+                return
+            stream.seek(end - 1)
+            if stream.read(1) != b'\n':
+                return
+            stream.seek(0)
+            yield from codex_inherited(source, seen + (meta.get('id'),))
+            for _ in range(count):
+                remaining = end - stream.tell()
+                if remaining <= 0:
+                    break
+                line = stream.readline(remaining)
+                if not line or not line.endswith(b'\n'):
+                    break
+                if b'"response_item"' not in line or b'"message"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get('type') == 'response_item':
+                    item = event.get('payload')
+                    if isinstance(item, dict) and item.get('type') == 'message' and item.get('role') in ('user', 'assistant'):
+                        yield line
+    except (OSError, RuntimeError):
+        return
+
+
+def summary_cache_path(path):
+    # Fork caches from before history support can contain a summary of an empty prompt.
+    folder = AUTO
+    if is_codex_log(path) and codex_header(path).get('history_base'):
+        folder = os.path.join(AUTO, 'forks')
+    return os.path.join(folder, os.path.basename(path) + '.json')
+
+
 def transcript(path, start=0):
     """대화 기록을 U:/A: 줄로. start 를 주면 그 바이트 위치 뒤에 새로 쌓인 부분만 읽는다.
     start 는 늘 줄의 시작이다(line_end 로 저장). 끝이 안 난 마지막 줄은 다음 번에 읽는다."""
@@ -488,7 +574,8 @@ def transcript(path, start=0):
     with open(path, 'rb') as fh:
         fh.seek(start)
         # 한 줄씩 읽는다. 통째로 읽으면 큰 기록(수십 MB)에서 순간 수백 MB 를 잡고, 그 메모리가 프로세스에 그대로 남는다
-        for raw in fh:
+        history = () if start else codex_inherited(path)
+        for raw in chain(history, fh):
             if not raw.endswith(b'\n'):
                 break  # 끝이 안 난 마지막 줄은 다음 번에 읽는다
             if not turn and b'"user"' not in raw and b'"assistant"' not in raw and b'"message"' not in raw \
@@ -516,7 +603,7 @@ def transcript(path, start=0):
             if role not in ('user', 'assistant') or not text or text.startswith('<'):
                 continue
             msgs.append(('U: ' if role == 'user' else 'A: ') + text[:700])
-    if start:
+    if start or len(msgs) <= 2:
         return '\n'.join(msgs)[-30000:]
     head = '\n'.join(msgs[:2])
     tail = '\n'.join(msgs[2:])[-60000:]
@@ -574,7 +661,7 @@ def validate_summary(data):
 
 def summarize(path):
     key = os.path.basename(path)
-    cache = os.path.join(AUTO, key + '.json')
+    cache = summary_cache_path(path)
     size = os.path.getsize(path)
     old = None
     try:
@@ -586,12 +673,17 @@ def summarize(path):
     relang = bool(old) and old.get('lang', 'ko') != lang  # 언어가 바뀌었으면 지난 정리를 이어 쓰지 않고 새 언어로 처음부터 다시 정리한다
     if old and not relang:
         fresh = time.time() - old.get('at', 0) < resum_sec()
-        if old.get('size') == size or fresh:
+        if old.get('size') == size or (fresh and (not old.get('empty') or old.get('empty_size') == size)):
             return old
     try:
         end = line_end(path)  # 여기까지 읽었다고 기록한다. 그 뒤에 쌓이는 줄은 다음 번에 읽는다
         base = old if old and not relang and old.get('title') and old.get('pos') and old['pos'] <= size else None
-        if base and any(l.startswith('U: ') for l in transcript(path, base['pos']).splitlines()):
+        delta = transcript(path, base['pos']) if base else ''
+        if base and not delta:
+            res = dict(base, size=size, pos=end, at=time.time())
+            save_json(cache, res)
+            return res
+        if base and any(l.startswith('U: ') for l in delta.splitlines()):
             base = None  # 사용자가 새로 요청했으면 이어 쓰지 않고 처음부터 다시 정리한다 (지난 '지금 단계'가 굳는 것을 막는다)
         if base:
             # 이어 쓰기: 지난 정리 + 그 뒤에 새로 쌓인 대화만 보낸다. 처음부터 다시 짓지 않는다
@@ -601,9 +693,14 @@ def summarize(path):
                     'title 은 그대로 둔다(새 기록에서 사용자가 이전 일을 끝내고 전혀 다른 큰 일을 새로 맡겼을 때만 바꾸고 "new_task": true 를 넣는다). '
                     'done 단계·done 일은 이름과 내용을 바꾸지 않는다. 이전 정리의 left 단계가 새 기록에서 이미 끝났으면 done 으로, 더 이상 하지 않기로 했으면 빼고, '
                     '아직 남아 있으면 그대로 left 로 둔다. summary·last_reply 는 새 기록 기준으로 고친다.'
-                    % (json.dumps(prev, ensure_ascii=False), mask(transcript(path, base['pos']))))
+                    % (json.dumps(prev, ensure_ascii=False), mask(delta)))
         else:
-            body = '<기록>\n%s\n</기록>\n\n위 기록을 지시한 JSON 하나로만 출력하라.' % mask(transcript(path))
+            messages = transcript(path)
+            if not messages:
+                res = {'empty': True, 'empty_size': size, 'at': time.time()}
+                save_json(cache, res)
+                return res
+            body = '<기록>\n%s\n</기록>\n\n위 기록을 지시한 JSON 하나로만 출력하라.' % mask(messages)
         by = current_summarizer()
         out = llm(PROMPT.replace('__LANG__', lang_name(lang)), body, by)
         data = validate_summary(json.JSONDecoder().raw_decode(out[out.index('{'):])[0])  # JSON 뒤에 붙은 말은 버린다
@@ -2018,7 +2115,7 @@ def last_turn(path):
     with open(path, 'rb') as fh:
         fh.seek(max(0, fh.seek(0, 2) - 400000))
         lines = fh.read().decode('utf-8', 'ignore').splitlines()
-    for line in lines:
+    for line in chain(codex_inherited(path), lines):
         try:
             d = json.loads(line)
         except ValueError:
@@ -2980,7 +3077,9 @@ def render(t, steps, ws):
     stale = ''
     e = steps.get('err') or ''
     ok = steps.get('ok_at')
-    if steps.get('fail'):
+    if steps.get('empty'):
+        stale = '<span class="stale">Waiting for conversation history</span>'
+    elif steps.get('fail'):
         why = 'connection failed' if ('urlopen' in e or 'nodename' in e or 'timed out' in e) else \
               ('bad response' if ('Expecting' in e or 'substring' in e or 'Extra data' in e) else 'error')
         stale = ('<span class="fail" title="Summary failed: %s · last success %s · retrying every minute"><i></i>Summary failed · %s</span>'
@@ -3068,7 +3167,7 @@ def render(t, steps, ws):
                   'done': sum(1 for f in flow if f['state'] in ('done', 'side')), 'total': len(flow),
                   'model': model, 'since': since, 'handle': t['handle'], 'pane': t['paneKey'], 'order': order, 'helpers': helpers,
                   'summary': steps.get('summary') or '',
-                  'note': '' if flow else ('Summarizing…' if t.get('log') else 'Transcript not found'), 'steps': [{'label': f['label'], 'state': f['state']} for f in flow]}
+                  'note': 'Waiting for conversation history' if steps.get('empty') else '' if flow else ('Summarizing…' if t.get('log') else 'Transcript not found'), 'steps': [{'label': f['label'], 'state': f['state']} for f in flow]}
     # 오르카 사이드바 플러그인용: 보드 상세 창에 보이는 것을 그대로 넘긴다(메뉴바 패널은 이 칸들을 안 읽는다)
     mine = load_overrides().get(os.path.basename(t.get('log') or ''), {})
     t['_info'].update({
@@ -3091,7 +3190,7 @@ _SUMMARY = {'busy': False}
 
 def cached_summary(path):
     try:
-        with open(os.path.join(AUTO, os.path.basename(path) + '.json'), encoding='utf-8') as f:
+        with open(summary_cache_path(path), encoding='utf-8') as f:
             return validate_summary(json.load(f))
     except (OSError, ValueError):
         return None
