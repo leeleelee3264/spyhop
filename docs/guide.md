@@ -115,7 +115,7 @@ cmux: in **Settings → Automation → Socket Control Mode**, select **Automatio
 
 ### On the board
 
-- **Steps** on every card: `Done` · `Now` · `Next`, plus purple `Intercept` for a quick side task. When space runs out, cards shrink to progress bars (`3/4 · Review`).
+- **Steps** on every card: `Done` · `Now` · `Next`, plus purple `Intercept` for a quick side task. When space runs out, cards shrink to progress bars (`3/4 · Review`). On macOS, click the chevron beside the time to show or hide a card’s steps. Use **Expand all** or **Collapse all** beside the view heading to change every card with steps in the current filter. If some cards are closed, **Expand all** opens the rest. Your choices survive refreshes and resizing until you reload or close the board. Click the card body for full details.
 - **No progress** badge when a working session hasn't written anything for 5 minutes.
 - **Cross-check**: a pane a session starts through Orca orchestration (a Codex cross-check, a review) appears as one line under that session, and its result shows in the detail view. If that session's pane is closed, it shows as its own card.
 - **Detail view**: every step explained, the session ID, buttons to jump to or end the session, and tabs for Outputs (files, PRs and Slack messages the session made; click to open), the TODO checklist, Background (subagents and background commands) and the last reply. Drag a tab to reorder; the expand button stacks them in one list.

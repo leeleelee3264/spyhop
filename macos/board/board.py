@@ -3076,11 +3076,15 @@ def render(t, steps, ws):
     mtxt = shown_model + (' + %s advisor' % adv if adv and model else '')
     meta = '<span class="mline">%s%s</span>' % (escape(mtxt) + (' · ' if sid else '') if mtxt else '', sidchip)
     outs, agents = outputs_of(t.get('log')), background_of(t.get('log'))
-    card = ('<a class="card %s" href="#c%s" draggable="false" data-h="%s" data-st="%s" data-wid="%s" data-log="%s" data-title="%s"><div class="row"><span><b class="badge">%s</b>%s</span><small>%s</small></div>'
-            '<h3>%s</h3>%s%s%s%s'
-            '</a>'
-            % (st, cid, t['handle'], st, escape(t['worktreeId']), escape(os.path.basename(t.get('log') or '')), title, LABEL[st], chip, for_how_long(since), title, stale, (mini_steps(flow, st == 'busy') + seg_steps(flow)) if flow else '',
-               sub_card, CARD_ACTS))  # 마지막 답은 카드에서 빼고 상세 창에서만 보여준다. 대신 부른 작업 창을 한 줄씩
+    toggle = ('<button type="button" class="step-toggle" aria-expanded="true" aria-label="Steps for %s"></button>' % title
+              if flow else '')
+    card = ('<div class="card %s" data-h="%s" data-st="%s" data-wid="%s" data-log="%s" data-title="%s">'
+            '<a href="#c%s" class="card-body" draggable="false">'
+            '<div class="row"><span><b class="badge">%s</b>%s</span><small>%s</small></div>'
+            '<h3>%s</h3>%s%s%s</a>%s%s</div>'
+            % (st, t['handle'], st, escape(t['worktreeId']), escape(os.path.basename(t.get('log') or '')), title,
+               cid, LABEL[st], chip, for_how_long(since), title, stale,
+               (mini_steps(flow, st == 'busy') + seg_steps(flow)) if flow else '', sub_card, toggle, CARD_ACTS))  # 마지막 답은 카드에서 빼고 상세 창에서만 보여준다. 대신 부른 작업 창을 한 줄씩
     modal = ('<div class="modal %s" id="c%s"><a class="bg" href="#"></a><div class="box">'
              '<div class="row"><span class="meta2"><b class="badge">%s</b><b class="ws">%s</b><span class="where">%s</span>%s</span><a class="x" href="#">Close ✕</a></div>'
              '<div class="hero">%s<div><h2>%s</h2><p class="sum">%s</p>'
@@ -3337,9 +3341,10 @@ def _build():
         count['wait' if order[0] == 0 else 'busy'] += 1
         modals.append(modal)
         if mode == 'ai' and ws == UNSORTED:  # 분류 전 세션은 칸을 만들지 않고 위 알약에만 센다(칸이 생겼다 사라지며 옆 칸이 움직이지 않게)
-            m = re.search(r'href="(#c[^"]*)"[^>]*data-h="([^"]*)"[^>]*data-log="([^"]*)"[^>]*data-title="([^"]*)"', card)
+            m = re.search(r'data-h="([^"]*)"[^>]*data-log="([^"]*)"[^>]*data-title="([^"]*)"><a href="(#c[^"]*)"', card)
             if m:
-                sorting.append('<a href="%s" data-h="%s" data-log="%s"><i class="donut"></i>%s</a>' % m.groups())
+                handle, log, title, href = m.groups()
+                sorting.append('<a href="%s" data-h="%s" data-log="%s"><i class="donut"></i>%s</a>' % (href, handle, log, title))
             continue
         if filt != 'all' and ('wait' if order[0] == 0 else 'busy') != filt:
             continue  # 걸러진 카드는 그리지 않는다. 카드가 다 빠진 칸은 저절로 안 생긴다
@@ -3402,7 +3407,9 @@ def _build():
                 '<span>%d</span><span aria-hidden="true">&rarr;</span></button></section>'
                 % (filt, LABEL[filt], mark, title, detail, n_all))
     ver = version_badge()
-    foot = '<div class="subbar"><h1>%s</h1>%s%s%s<small>updated %s</small></div>' % (
+    foot = ('<div class="subbar"><h1>%s</h1>'
+            '<button type="button" id="steps-all" onclick="toggleAllSteps()" hidden>Expand all</button>'
+            '%s%s%s<small>updated %s</small></div>') % (
         {'all': 'All'}.get(filt) or LABEL[filt], ver if 'ver new' in ver else '', grouping, legend, time.strftime('%H:%M:%S'))
     html = TEMPLATE.replace('__THEME_CSS__', THEME_CSS).replace('__REFRESH_MS__', str(refresh_sec() * 1000)).replace('__TOKEN__', token()).replace('<html lang="ko">', '<html lang="ko" data-theme="%s" data-code="%s" data-ver="%s">' % (current_theme(), CODE_STAMP, VERSION), 1).replace('__HEAD__', head).replace('__TIME__', time.strftime('%H:%M:%S')) \
         .replace('__WSLIST__', wslist.replace('</', '<\\/')).replace('__BODY__', '<div id="sc">' + foot + '<div id="board-note">%s</div><main>%s</main></div>%s' % (note, board or ('' if note else '<p class="none">The sea is calm · no sessions running.</p>'), ''.join(modals) + render_settings()))
@@ -4741,6 +4748,10 @@ header{background:var(--card);border-radius:10px;padding:10px 12px;box-shadow:0 
 background:color-mix(in srgb,var(--st) 10%,var(--card));border:1px solid color-mix(in srgb,var(--st) 30%,transparent)}
 .tile b{display:block;font-size:20px;line-height:1.1;color:var(--st)}.tile span{font-size:10.5px;font-weight:600;color:var(--st)}
 .tile.wait b,.tile.busy b{font-weight:800}
+#steps-all{align-self:center;min-width:98px;padding:5px 10px;border-radius:7px;border:1px solid var(--line);
+  background:var(--col);color:var(--ink2);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+#steps-all:hover{background:var(--card);color:var(--ink)}
+#steps-all:focus-visible{outline:2px solid var(--wait);outline-offset:2px}
 .subbar{flex-wrap:wrap}.tb{flex:none}.tb button{white-space:nowrap}
 main{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:start;overflow-x:auto;scrollbar-gutter:stable;scroll-snap-type:x proximity;padding-bottom:6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}.col{scroll-snap-align:start}
 .col{background:var(--col);border-radius:10px;padding:10px 8px;min-width:0}
@@ -4756,8 +4767,16 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1
 @container (max-width:180px){.card .row small{width:100%}.card .reply{display:none}}
 .col h2{font-size:12.5px;font-weight:700;color:var(--ink2);margin:2px 4px 12px}.subs{display:flex;flex-direction:column;gap:2px;margin-top:6px}.sub{font-size:11px;color:var(--ink3)}.sub.busy b{color:var(--now)}.sub.done b{color:var(--done)}.sub.wait b{color:var(--wait)}.helpers{margin-bottom:14px}.helper{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:8px 0;border-top:1px solid var(--line)}.helper p{flex-basis:100%;margin:0;font-size:12px;color:var(--ink2)}.helper .go,.helper .end{padding:3px 9px;font-size:11px}
 .col h2 em{font-style:normal;color:var(--ink3);font-weight:400;margin-left:4px}
-.card{display:block;background:var(--card);border-radius:6px;padding:9px 10px 9px 11px;margin-bottom:7px;color:inherit;
-text-decoration:none;box-shadow:0 1px 1px rgba(9,30,66,.2);border-left:4px solid var(--left);margin-bottom:10px}
+.card-body{display:block;padding:9px 10px 9px 11px;color:inherit;text-decoration:none;border-radius:inherit}
+.card:has(.step-toggle) .row{padding-right:26px}
+.card.steps-open .cact{position:relative;z-index:auto;opacity:1;transform:none;pointer-events:auto}
+.step-toggle{position:absolute;right:5px;top:4px;width:26px;height:26px;display:grid;place-items:center;
+  padding:0;border:0;border-radius:6px;background:transparent;color:var(--ink2);cursor:pointer}
+.step-toggle:after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+.step-toggle[aria-expanded="true"]:after{transform:translateY(2px) rotate(225deg)}
+.step-toggle:hover,.step-toggle:focus-visible{background:var(--col);color:var(--ink)}
+.step-toggle:focus-visible{outline:2px solid var(--wait)}
+.card{display:block;background:var(--card);border-radius:6px;color:inherit;box-shadow:0 1px 1px rgba(9,30,66,.2);border-left:4px solid var(--left);margin-bottom:10px}
 .card:hover{box-shadow:0 2px 6px rgba(9,30,66,.25)}
 .wait{--st:var(--wait)}.busy{--st:var(--busy)}.done{--st:var(--done)}
 .card{border-left-color:var(--st)}
@@ -5194,24 +5213,52 @@ addEventListener('keydown',function(e){var t=e.target;if(e.key==='/'&&!document.
 function go(h){fetch('http://127.0.0.1:47613/switch?h='+encodeURIComponent(h))
   .then(function(r){return r.text()}).then(function(t){toast(t==='pane'?'Switched to the Orca pane':t==='tab'?'Switched to the terminal tab':
     t==='app'?'Opened the terminal app · could not find the exact tab':'Could not find that session’s window')}).catch(function(){toast('Board server is not running · restart it with ./spyhop')})}
-// 칸이 화면 높이를 넘으면 그 칸의 카드를 아래쪽부터 한 장씩, 덜 중요한 것부터 줄인다.
-// 줄이는 순서: 요약 빼기 → 마지막 답 빼기 → 단계를 막대로 → 제목 1줄. 단계가 이 보드의 핵심이라 가장 늦게 줄인다.
-// 위쪽 카드(오래 기다린 내 차례)는 끝까지 단계·마지막 답이 남는다. 창 크기가 바뀌면 전부 풀고 다시 맞춘다
+// Manual choices belong to the session, even when live() rebuilds the board.
+var stepChoices=new Map();
+function toggleAllSteps(){
+  var open=!!document.querySelector('main .step-toggle[aria-expanded="false"]');
+  document.querySelectorAll('main .step-toggle').forEach(function(b){
+    stepChoices.set(b.closest('.card').dataset.h,open)});
+  fit()
+}
+document.addEventListener('click',function(e){
+  var b=e.target.closest('main .step-toggle');if(!b)return;
+  var card=b.closest('.card'),open=b.getAttribute('aria-expanded')!=='true';
+  stepChoices.set(card.dataset.h,open);
+  fit();
+  if(open){
+    var col=card.closest('.col'),r=card.getBoundingClientRect(),box=col.getBoundingClientRect();
+    var below=r.bottom-box.bottom+8,above=r.top-box.top-col.querySelector('h2').offsetHeight-12;
+    if(below>0&&above>0)col.scrollTop+=Math.min(below,above)}
+});
+// Fit untouched cards as a group. Scroll the column if expanded steps still need room.
 function fit(){var lv=['lv-nosum','lv-noreply','lv-bar','lv-min'],mn=document.querySelector('main');if(!mn)return;
+  var all=document.getElementById('steps-all');
+  all.hidden=!mn.querySelector('.step-toggle');
   var sc=document.getElementById('sc'),room=(sc?sc.getBoundingClientRect().bottom:innerHeight)-(mn.getBoundingClientRect().top+(sc?sc.scrollTop:scrollY));  // 칸이 아랫줄로 넘어가도 줄마다 첫 줄과 같은 높이 안에 들게 맞춘다
   document.querySelectorAll('.col').forEach(function(c){var top=c.getBoundingClientRect().top,st=c.scrollTop;
   c.classList.remove('scroll');c.style.maxHeight='';c.onscroll=null;
   var cards=[].slice.call(c.querySelectorAll('.card')).reverse(),m=c.querySelector('.more');m.style.display='none';
-  cards.forEach(function(k){lv.forEach(function(x){k.classList.remove(x)})});
+  cards.forEach(function(k){
+    lv.forEach(function(x){k.classList.remove(x)});
+    var choice=stepChoices.get(k.dataset.h);
+    k.classList.toggle('steps-open',choice===true&&!!k.querySelector('.step-toggle'));
+    if(choice===false)k.classList.add('lv-bar')});
   var last=cards[0];  // 칸은 가장 긴 칸 높이로 늘어나므로 칸 끝이 아니라 마지막 카드 끝으로 잰다
   var over=function(){return last&&last.getBoundingClientRect().bottom-top>room-12};
-  for(var i=0;i<lv.length&&over();i++)cards.forEach(function(k){k.classList.add(lv[i])});  // 한 칸 안의 카드는 같은 단계로 함께 줄인다
+  for(var i=0;i<lv.length&&over();i++)cards.forEach(function(k){
+    if(lv[i]!=='lv-bar'||!k.classList.contains('steps-open'))k.classList.add(lv[i])});
+  cards.forEach(function(k){
+    var b=k.querySelector('.step-toggle');if(!b)return;
+    var open=!k.classList.contains('lv-bar');
+    b.setAttribute('aria-expanded',String(open));b.title=open?'Collapse steps':'Expand steps'});
   if(!over())return;
   // 간단 카드로도 넘치면 그 칸만 화면 높이에서 자르고 칸 안에서 스크롤한다 (아랫줄 칸이 밀려 내려가지 않게)
   c.style.maxHeight=Math.max(room-12,200)+'px';c.classList.add('scroll');c.scrollTop=st;
   var hint=function(){var b=c.getBoundingClientRect().bottom,hid=cards.filter(function(a){return a.getBoundingClientRect().top>b-8}).length;
     m.textContent='↓ '+hid+' more below';m.style.display=hid?'block':'none'};
-  hint();c.onscroll=hint})}
+  hint();c.onscroll=hint});
+  all.textContent=mn.querySelector('.step-toggle[aria-expanded="false"]')?'Expand all':'Collapse all'}
 fit();var ft;addEventListener('resize',function(){clearTimeout(ft);ft=setTimeout(fit,120)});
 
 // 화면은 한 번만 연다. 이후엔 새 화면을 받아 바뀐 부분만 갈아 끼운다(깜빡임·스크롤·열린 창 유지)
@@ -5246,7 +5293,10 @@ function live(){
       if(so2){var sm2=ovb.querySelector('.sortm');if(sm2)sm2.classList.add('open')}}
     var nb=d.querySelector('.subbar'),ob=document.querySelector('.subbar');
     if(nb&&ob&&nb.innerHTML!==LAST.sub){var so=!!ob.querySelector('.sortm.open'),kv=document.getElementById('ver');if(kv&&!(kv.matches(':hover')||kv.dataset.seen))kv=null;
+      var allSteps=document.getElementById('steps-all'),refocus=allSteps===document.activeElement;
       ob.innerHTML=nb.innerHTML;LAST.sub=nb.innerHTML;
+      ob.querySelector('#steps-all').replaceWith(allSteps);
+      if(refocus)allSteps.focus({preventScroll:true});
       if(kv){var nvv=document.getElementById('ver');if(nvv)nvv.replaceWith(kv);else{var h1=ob.querySelector('h1');if(h1)h1.after(kv)}}  // 툴팁을 보는 중이거나 막 확인한 배지는 다음 갱신까지 그대로  // 갱신 시각이 바뀌어 아래 줄을 다시 그려도
       if(so){var sm=ob.querySelector('.sortm');if(sm)sm.classList.add('open')}}  // 열어 둔 정렬 메뉴는 열린 채로
     var note=d.getElementById('board-note'),oldNote=document.getElementById('board-note');
@@ -5259,6 +5309,7 @@ function live(){
       var many=om.querySelectorAll('.card').length>120;if(!many){om.querySelectorAll('.card').forEach(function(c){was[key(c)]=c.getBoundingClientRect()});
         om.querySelectorAll('.col').forEach(function(c){cw[c.dataset.name]=c.getBoundingClientRect()})}
       var gone=[];if(!many)om.querySelectorAll('.card').forEach(function(c){gone.push([key(c),c.cloneNode(true),c.getBoundingClientRect()])});
+      var focused=document.activeElement.closest('main .step-toggle'),focusHandle=focused&&focused.closest('.card').dataset.h;
       om.setAttribute('style',nm.getAttribute('style')||'');om.innerHTML=nm.innerHTML;LAST.main=nm.innerHTML;
       if(om.animate&&!matchMedia('(prefers-reduced-motion:reduce)').matches){var now={};om.querySelectorAll('.card').forEach(function(c){now[key(c)]=1});
         gone.forEach(function(g){if(now[g[0]])return;var e=g[1],r=g[2];e.classList.remove('hov','changed','fresh');e.style.cssText='position:fixed;margin:0;z-index:5;pointer-events:none;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px';
@@ -5267,6 +5318,8 @@ function live(){
         if(old[c.dataset.h]===undefined)c.classList.add('fresh');else if(old[c.dataset.h]!==c.outerHTML){c.classList.add('changed');
           if(c.dataset.st==='wait'&&/data-st="busy"/.test(old[c.dataset.h])){ended.push(c);c.classList.add('turned')}}});
       holdMoves();if(scb)scb.scrollTop=y;else scrollTo(0,y);om.scrollLeft=x;fit();
+      if(focusHandle)om.querySelectorAll('.step-toggle').forEach(function(b){
+        if(b.closest('.card').dataset.h===focusHandle)b.focus({preventScroll:true})});
       om.querySelectorAll('.col').forEach(function(c){c.scrollTop=sc[c.dataset.wid]||0;if(c.onscroll)c.onscroll()});
       // 칸이 자리를 바꾸면 칸이 통째로 미끄러지고, 카드는 칸 안에서 움직인 만큼만 움직인다(카드가 하나씩 화면을 가로지르지 않게)
       var cd={},nowAt={};if(!many)om.querySelectorAll('.card').forEach(function(c){nowAt[c.dataset.h]=c.getBoundingClientRect()});  // 칸 움직임을 걸기 전에 카드 새 자리를 먼저 잰다

@@ -35,11 +35,11 @@ class BoardUITest(unittest.TestCase):
                 D.SESSIONS.append(tuple(session))
             cls.pages = {}
             sessions = D.SESSIONS
-            for state in ('assigned', 'changed', 'short', 'pending', 'empty'):
+            for state in ('location', 'assigned', 'changed', 'short', 'pending', 'empty'):
                 D.SESSIONS = sessions[:3] if state == 'short' else sessions
                 D.OUTSIDE = list(demo[2])
                 D.OUTSIDE[4] = 1 if state == 'changed' else 60
-                D.patch('ai')
+                D.patch('location' if state == 'location' else 'ai')
                 for key, filename in [('BASE', ''), ('CONFIG', 'config.json'), ('GROUPS_FILE', 'groups.json'),
                                       ('MOVED_FILE', 'moved.json'), ('TRACE', 'trace.json')]:
                     setattr(B, key, str(cls.root / filename))
@@ -113,6 +113,74 @@ class BoardUITest(unittest.TestCase):
         ''')
         self.assertGreater(result['gap'], 0)
         self.assertTrue(result['connected'])
+
+    def test_inline_steps_in_a_crowded_workspace(self):
+        result = self.browser('location', '''
+            const cards=[...document.querySelectorAll('.col[data-wid="w1"] .card')];
+            const toggle=c=>c.querySelector('.step-toggle');
+            const states=()=>cards.slice(0,3).map(c=>[
+                toggle(c).getAttribute('aria-expanded'),!!c.querySelector('.mini').offsetHeight,
+                !!c.querySelector('.seg').offsetHeight]);
+            const initial=states();
+            toggle(cards[0]).click();toggle(cards[1]).click();fit();
+            const both=states();
+            const clear=cards[0].querySelector('.cact').getBoundingClientRect().top>=
+                        cards[0].querySelector('.mini').getBoundingClientRect().bottom;
+            toggle(cards[0]).click();
+            const one=states(),noModal=!location.hash;
+            cards[1].querySelector('h3').click();await tick();
+            const result={initial,both,one,clear,noModal,detail:!!document.querySelector('.modal:target .flow')}
+        ''')
+        bar, steps = ['false', False, True], ['true', True, False]
+        self.assertEqual(result['initial'], [bar, bar, bar])
+        self.assertEqual(result['both'], [steps, steps, bar])
+        self.assertEqual(result['one'], [bar, steps, bar])
+        self.assertTrue(result['clear'])
+        self.assertTrue(result['noModal'] and result['detail'])
+
+    def test_all_steps_across_columns_and_live_updates(self):
+        result = self.browser('location', '''
+            const all=()=>document.getElementById('steps-all');
+            const buttons=()=>[...document.querySelectorAll('main .step-toggle')];
+            const count=()=>buttons().filter(b=>b.getAttribute('aria-expanded')==='true').length;
+            const total=buttons().length,initial=all().textContent;
+            all().click();
+            const expanded=count(),collapse=all().textContent;
+            buttons()[0].click();
+            const mixed=[count(),all().textContent];
+            all().click();all().focus();
+            __qaNext=__qaPages.location.replace('updated ', 'updated now ');await live();await tick();
+            const refreshed=[count(),all().textContent,document.activeElement===all()];
+            all().click();fit();
+            const collapsed=[count(),all().textContent];
+            __qaNext=__qaPages.empty;await live();await tick();
+            const result={total,initial,expanded,collapse,mixed,refreshed,collapsed,
+                          hidden:!all().offsetHeight,noModal:!location.hash}
+        ''', width=390)
+        self.assertEqual(result['total'], 13)
+        self.assertEqual(result['initial'], 'Expand all')
+        self.assertEqual(result['expanded'], 13)
+        self.assertEqual(result['collapse'], 'Collapse all')
+        self.assertEqual(result['mixed'], [12, 'Expand all'])
+        self.assertEqual(result['refreshed'], [13, 'Collapse all', True])
+        self.assertEqual(result['collapsed'], [0, 'Expand all'])
+        self.assertTrue(result['hidden'] and result['noModal'])
+
+    def test_step_choices_follow_cards_across_refresh_and_resize(self):
+        result = self.browser('assigned', '''
+            const buttons=()=>[...document.querySelectorAll('[data-wid="group:QA"] .step-toggle')];
+            const first=buttons()[0],handle=first.closest('.card').dataset.h;
+            first.focus();first.click();
+            __qaNext=__qaPages.changed;await live();await tick();
+            const refreshed=buttons().find(b=>b.closest('.card').dataset.h===handle);
+            const result={replaced:first!==refreshed,focused:document.activeElement===refreshed,
+                          expanded:refreshed.getAttribute('aria-expanded')};
+            __qaNext=__qaPages.short;await live();await tick();
+            buttons()[1].click();fit();
+            result.short=buttons().map(b=>b.getAttribute('aria-expanded'))
+        ''')
+        self.assertEqual(result, {'replaced': True, 'focused': True, 'expanded': 'true',
+                                  'short': ['true', 'false', 'true']})
 
     def test_column_scroll_survives_refresh_and_reordering(self):
         result = self.browser('assigned', '''
