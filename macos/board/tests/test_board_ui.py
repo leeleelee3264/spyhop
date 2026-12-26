@@ -160,5 +160,21 @@ class BoardUITest(unittest.TestCase):
         self.assertLessEqual(result['right'], 390)   # 정렬 메뉴까지 화면 안
         self.assertLessEqual(result['scroll'], 390)  # 가로 스크롤 없음
 
+    def test_long_reply_url_wraps_inside_modal(self):
+        url = 'https://example.test/' + '0123456789abcdef' * 20
+        reply = B.render_reply(url, {'full': url})
+        for width in (390, 1280):
+            result = self.browser('assigned', """
+                const modal = document.querySelector('.modal[id^="c"]');
+                const col = modal.querySelector('.c2');
+                col.innerHTML = %s;
+                col.querySelector('details').open = true;
+                location.hash = modal.id;
+                await tick();
+                const result = [col, col.querySelector('.replybox'), modal.querySelector('.box')]
+                    .map(b => b.clientWidth > 0 && b.scrollWidth <= b.clientWidth + 1);
+            """ % json.dumps(reply), width=width)
+            self.assertEqual(result, [True, True, True], width)
+
 if __name__ == '__main__':
     unittest.main()

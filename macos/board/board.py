@@ -4819,7 +4819,7 @@ border-radius:10px;padding:16px 18px;border-top:5px solid var(--st)}
 .ring{width:64px;height:64px;flex:none}.rt{fill:none;stroke:var(--col);stroke-width:4}
 .rv{fill:none;stroke:var(--done);stroke-width:4;stroke-linecap:round;transform:rotate(-90deg);transform-origin:center}
 .ring text{font-size:8.5px;font-weight:700;fill:var(--ink)}
-.replybox{background:var(--col);border-left:3px solid var(--st);border-radius:4px;padding:8px 10px;margin-bottom:12px}
+.replybox{overflow-wrap:anywhere;background:var(--col);border-left:3px solid var(--st);border-radius:4px;padding:8px 10px;margin-bottom:12px}
 .replybox b{font-size:11px;color:var(--st)}.replybox p{margin:3px 0 0}.ask{margin:0 0 6px;font-size:11.5px;color:var(--ink3);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.ask b{color:var(--ink2);margin-right:6px}.raw{margin-top:8px}.raw summary{cursor:pointer;font-size:11px;font-weight:600;color:var(--ink3)}.raw summary:hover{color:var(--ink)}.raw .md{margin-top:6px;max-height:320px;overflow:auto;font-size:12px}
 h4{font-size:12px;color:var(--ink3);margin:6px 0 8px}
 .flow{list-style:none;margin:0;padding:0}
